@@ -1,8 +1,8 @@
 /**
  * Offscreen GPU-cached Glyph Texture Atlas.
- * Pre-renders every (glyphIndex, hexColor) pair used in the portrait onto a
- * single offscreen canvas so 60-120fps rendering uses hardware drawImage()
- * with zero fillText() baseline jitter.
+ * Pre-renders every (glyphIndex, hexColor) pair from the portrait, real-pixel
+ * eye animation frames, and ambient dark-matrix backdrop onto an offscreen
+ * sprite sheet for zero-jitter 60-120fps rendering.
  */
 export class GlyphAtlas {
   constructor(glyphs, cellW, cellH, dpr) {
@@ -19,7 +19,7 @@ export class GlyphAtlas {
     this.map = new Map();
   }
 
-  build(cells, irises = []) {
+  build(cells, eyeMeta = {}) {
     const uniquePairs = new Map();
 
     const register = (chIdx, color) => {
@@ -33,26 +33,25 @@ export class GlyphAtlas {
       register(cells[i].ch, cells[i].c);
     }
 
-    // Register neutral scramble colors for the floating chaos phase
-    const scrambleColors = ['#524844', '#7a6962', '#a88f84', '#d4b4a6'];
+    // Register all colors & glyphs used in real-pixel gaze & blink frames
+    for (const frame of eyeMeta.gazeFrames || []) {
+      for (const eyeCells of Object.values(frame.eyes || {})) {
+        for (const c of eyeCells) register(c.ch, c.c);
+      }
+    }
+    for (const frame of eyeMeta.blinkFrames || []) {
+      for (const eyeCells of Object.values(frame.eyes || {})) {
+        for (const c of eyeCells) register(c.ch, c.c);
+      }
+    }
+
+    // Register ambient dark-matrix background glyphs & scramble tints
+    this.bgPalette = ['#141418', '#1b1a20', '#24222b'];
+    this.scrambleColors = ['#665a54', '#948178', '#c4aa9e', '#ebd1c5'];
+
     for (let g = 0; g < this.glyphs.length; g++) {
-      for (const sc of scrambleColors) {
-        register(g, sc);
-      }
-    }
-
-    // Register sclera & iris cell variants
-    const eyeHelperColors = ['#cbb8b0', '#e6d8d2', '#f7efec', '#5c3c32', '#3a231c'];
-    for (let g = 0; g < Math.min(this.glyphs.length, 16); g++) {
-      for (const ec of eyeHelperColors) {
-        register(g, ec);
-      }
-    }
-
-    for (const iris of irises) {
-      for (const cell of iris.cells) {
-        register(cell.ch, cell.c);
-      }
+      for (const bc of this.bgPalette) register(g, bc);
+      for (const sc of this.scrambleColors) register(g, sc);
     }
 
     const total = uniquePairs.size;
@@ -65,7 +64,7 @@ export class GlyphAtlas {
     const ctx = this.ctx;
     ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
 
-    const fontSize = Math.max(6, Math.round(this.tileH * 0.92));
+    const fontSize = Math.max(7, Math.round(this.tileH * 0.90));
     ctx.font = `700 ${fontSize}px "JetBrains Mono", "Fira Code", Menlo, Consolas, monospace`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -79,7 +78,7 @@ export class GlyphAtlas {
 
       ctx.fillStyle = color;
       ctx.fillText(
-        this.glyphs[chIdx] || '#',
+        this.glyphs[chIdx] || '0',
         sx + this.tileW * 0.5,
         sy + this.tileH * 0.53
       );
@@ -87,8 +86,6 @@ export class GlyphAtlas {
       this.map.set(key, { sx, sy });
       idx++;
     }
-
-    this.scrambleColors = scrambleColors;
   }
 
   draw(ctx, chIdx, color, destX, destY, alpha = 1) {
