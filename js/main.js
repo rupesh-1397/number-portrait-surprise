@@ -235,7 +235,7 @@ function renderFrame(timestamp) {
 
 async function init() {
   try {
-    const response = await fetch('data/portrait_data.json?v=2');
+    const response = await fetch('data/portrait_data.json?v=4');
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     portraitData = await response.json();
 
