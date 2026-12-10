@@ -58,7 +58,7 @@ function renderAscii(t,eye=false){
   const r=data[k++],g=data[k++],b=data[k++];k++;
   const lum=.2126*r+.7152*g+.0722*b;
   const idx=Math.max(0,Math.min(chars.length-1,Math.floor((1-lum/255)*(chars.length-1))));
-  let ch=(Math.random()<.57)?'10':chars[idx];
+  let ch=((x*17+y*31)%5<3)?'10':chars[idx];
   const shade=lum<55?0.62:lum>220?1.04:.88;
   const rr=Math.min(255,Math.round((r*.94+30)*shade)),gg=Math.min(255,Math.round((g*.88+20)*shade)),bb=Math.min(255,Math.round((b*.78+12)*shade));
   ctx.fillStyle='rgb('+rr+','+gg+','+bb+')';
