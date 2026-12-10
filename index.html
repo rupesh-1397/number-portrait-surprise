@@ -45,7 +45,7 @@ function renderScatter(t){
  for(let i=0;i<430;i++){let x=(Math.sin(i*91.7+t*.00022)*.5+.5)*w,y=(Math.cos(i*37.3+t*.00018)*.5+.5)*h;ctx.fillStyle=i%4?'#b99b82':'#d8c0a5';ctx.globalAlpha=.25+(i%7)*.08;ctx.fillText(i%3===0?'10':String(i%10),x,y)}
  ctx.globalAlpha=1;
 }
-function renderAscii(t,eye=false){
+function renderAscii(t,eye=false,blink=false){
  const cols=Math.max(62,Math.min(112,Math.floor(canvas.width/7.1)));
  const rows=eye?Math.round(cols*.47):Math.round(cols*1.16);
  const sx=eye?0:0,sy=eye?78:0,sw=eye?220:300,sh=eye?100:352;
@@ -65,7 +65,7 @@ function renderAscii(t,eye=false){
   ctx.fillText(ch,(x+.5)*cellW,(y+.52)*cellH);
  }
  // A quick, subtle eyelid pass creates the impression of a blink.
- if(!eye && t-lastBlink>4300 && t-lastBlink<4460){
+ if(blink){
   const y=canvas.height*.365;ctx.strokeStyle='rgba(83,48,37,.9)';ctx.lineWidth=Math.max(3,canvas.height*.018);
   ctx.beginPath();ctx.moveTo(canvas.width*.13,y);ctx.quadraticCurveTo(canvas.width*.48,y+5,canvas.width*.82,y);ctx.stroke();
  }
@@ -73,8 +73,8 @@ function renderAscii(t,eye=false){
 function frame(now){
  const elapsed=now-started;
  if(elapsed<1400){mode='scatter';renderScatter(now);caption.textContent='10';}
- else if(elapsed<5900){mode='eyes';renderAscii(now,true);caption.textContent='';}
- else {mode='full';renderAscii(now,false);caption.textContent='';}
+ else if(elapsed<5900){mode='eyes';renderAscii(now,true,elapsed>3400&&elapsed<3560);caption.textContent='';}
+ else {mode='full';renderAscii(now,false,elapsed>10500&&elapsed<10660);caption.textContent='';}
  if(elapsed>15000&&!finished){finished=true;ending.classList.add('show');restart.hidden=false;}
  raf=requestAnimationFrame(frame);
 }
