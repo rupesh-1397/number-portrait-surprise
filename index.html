@@ -36,14 +36,14 @@ canvas{display:block;width:100%;height:auto;filter:drop-shadow(0 16px 28px #0906
 (async()=>{
  const canvas=document.getElementById('portrait'),ctx=canvas.getContext('2d');
  const intro=document.getElementById('intro'),stage=document.getElementById('stage'),status=document.getElementById('status'),ending=document.getElementById('ending'),replay=document.getElementById('replay');
- const W=420,H=520,COLS=56,ROWS=50,CELL=W/COLS,TOP=(H-(W*375/420))/2;
+ const W=420,H=520,COLS=56,ROWS=50,CELL=W/COLS,PHOTO_H=311,TOP=(H-PHOTO_H)/2;
  const glyphs='10 10 10 10 10 01 2 3 4 5 6 7 8 9 . : ; + = * # @ % &';
  let imageData,particles=[],raf=0,started=0,finished=false;
  function seeded(n){const v=Math.sin(n*127.1+311.7)*43758.5453;return v-Math.floor(v)}
  function makeParticles(){
    const off=document.createElement('canvas');off.width=COLS;off.height=ROWS;
    const oc=off.getContext('2d',{willReadFrequently:true});
-   oc.drawImage(imageData,0,0,COLS,ROWS);
+   oc.drawImage(imageData,0,imageData.height*.17,imageData.width,imageData.height*.83,0,0,COLS,ROWS);
    const px=oc.getImageData(0,0,COLS,ROWS).data;
    particles=[];
    for(let y=0;y<ROWS;y++)for(let x=0;x<COLS;x++){
@@ -52,8 +52,8 @@ canvas{display:block;width:100%;height:auto;filter:drop-shadow(0 16px 28px #0906
      let ch=(seeded(i+19)<.27)?'10':glyphs[pick];
      if(lum<42&&seeded(i+31)<.22)ch=['#','%','@','8'][Math.floor(seeded(i+47)*4)];
      const warmR=Math.min(255,Math.round(r*.94+12)),warmG=Math.min(255,Math.round(g*.91+8)),warmB=Math.min(255,Math.round(b*.84+5));
-     const tx=(x+.5)*CELL,ty=TOP+(y+.5)*(W*375/420/ROWS);
-     const eyeScale=2.15,eyeCx=W*.50,eyeCy=TOP+(W*375/420)*.31;
+     const tx=(x+.5)*CELL,ty=TOP+(y+.5)*(PHOTO_H/ROWS);
+     const eyeScale=2.15,eyeCx=W*.50,eyeCy=TOP+PHOTO_H*.31;
      const ex=(tx-eyeCx)*eyeScale+W/2,ey=(ty-eyeCy)*eyeScale+H*.49;
      particles.push({sx:seeded(i+101)*W,sy:seeded(i+202)*H,tx,ty,ex,ey,ch,color:'rgb('+warmR+','+warmG+','+warmB+')',size:Math.max(5.1,CELL*.88)});
    }
