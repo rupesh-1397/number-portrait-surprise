@@ -1,10 +1,5 @@
 """
-Living Character Portrait Pipeline (OpenCV 5.x & Python 3.15 Compatible)
-------------------------------------------------------------------------
-1. Isolates the person cutout on pure #000000 black via GrabCut segmentation.
-2. Detects both iris centers, eye socket bounds, and head tilt angle via
-   center-surround iris contrast geometry (no CascadeClassifier required).
-3. Exports compact character & living-eye JSON to ../data/portrait_data.json.
+Living Character Portrait Pipeline (Pre-Cutout + Sharp Glyph Edition)
 """
 
 import json
@@ -15,9 +10,9 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-GLYPH_RAMP = ".:;-~=+*1i7cvunxrjftLCJUYXZO0Qoahkbdpqwm#WMB8&%$@"
-GRID_COLS = 112
-CELL_ASPECT = 1.05
+GLYPH_RAMP = ".:;-~=+*1234567890abcdefhkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ@#$%&"
+GRID_COLS = 78
+CELL_ASPECT = 1.06
 
 
 def quantize_hex(rgb: np.ndarray) -> str:
@@ -27,125 +22,84 @@ def quantize_hex(rgb: np.ndarray) -> str:
     return f"#{r:02x}{g:02x}{b:02x}"
 
 
-def extract_clean_cutout(image_path: Path) -> np.ndarray:
-    print("[1/4] Removing background & isolating subject cutout...")
-    bgr = cv2.imread(str(image_path))
-    if bgr is None:
+def load_precutout_image(image_path: Path) -> np.ndarray:
+    print("[1/4] Loading your cutout image directly...")
+    raw = cv2.imread(str(image_path), cv2.IMREAD_UNCHANGED)
+    if raw is None:
         raise RuntimeError(f"Could not read image file: {image_path}")
 
-    rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+    if raw.ndim == 3 and raw.shape[2] == 4:
+        rgb = cv2.cvtColor(raw[:, :, :3], cv2.COLOR_BGR2RGB)
+        alpha = raw[:, :, 3]
+        if int(np.min(alpha)) < 240:
+            return np.dstack([rgb, alpha])
+    else:
+        rgb = cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)
+
     h, w, _ = rgb.shape
-
-    gc_mask = np.full((h, w), cv2.GC_PR_BGD, dtype=np.uint8)
-
-    border_x = max(8, int(w * 0.05))
-    border_y = max(8, int(h * 0.05))
-    gc_mask[:border_y, :] = cv2.GC_BGD
-    gc_mask[:, :border_x] = cv2.GC_BGD
-    gc_mask[:, w - border_x :] = cv2.GC_BGD
-
-    fg_x0, fg_x1 = int(w * 0.22), int(w * 0.78)
-    fg_y0, fg_y1 = int(h * 0.10), int(h * 0.99)
-    gc_mask[fg_y0:fg_y1, fg_x0:fg_x1] = cv2.GC_PR_FGD
-
-    core_x0, core_x1 = int(w * 0.32), int(w * 0.68)
-    core_y0, core_y1 = int(h * 0.20), int(h * 0.95)
-    gc_mask[core_y0:core_y1, core_x0:core_x1] = cv2.GC_FGD
-
-    bgd_model = np.zeros((1, 65), np.float64)
-    fgd_model = np.zeros((1, 65), np.float64)
-    cv2.grabCut(bgr, gc_mask, None, bgd_model, fgd_model, 6, cv2.GC_INIT_WITH_MASK)
-
-    fg_binary = np.where(
-        (gc_mask == cv2.GC_FGD) | (gc_mask == cv2.GC_PR_FGD), 255, 0
+    near_black = (
+        (rgb[:, :, 0] <= 12)
+        & (rgb[:, :, 1] <= 12)
+        & (rgb[:, :, 2] <= 12)
     ).astype(np.uint8)
 
-    num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(fg_binary)
-    if num_labels > 1:
-        largest_label = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
-        fg_binary = np.where(labels == largest_label, 255, 0).astype(np.uint8)
+    ff_mask = np.zeros((h + 2, w + 2), dtype=np.uint8)
+    bg_flags = 4 | (255 << 8) | cv2.FLOODFILL_MASK_ONLY
 
-    contours, _ = cv2.findContours(fg_binary, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    filled_mask = np.zeros_like(fg_binary)
-    cv2.drawContours(filled_mask, contours, -1, 255, thickness=cv2.FILLED)
+    for sx, sy in [(0, 0), (w - 1, 0), (0, int(h * 0.25)), (w - 1, int(h * 0.25))]:
+        if near_black[sy, sx] == 1 and ff_mask[sy + 1, sx + 1] == 0:
+            cv2.floodFill(near_black.copy(), ff_mask, (sx, sy), 255, flags=bg_flags)
 
-    alpha = cv2.GaussianBlur(filled_mask, (7, 7), 0)
-    rgba = np.dstack([rgb, alpha])
-
-    ys, xs = np.where(alpha > 30)
-    if len(xs) == 0 or len(ys) == 0:
-        raise RuntimeError("Could not isolate foreground subject.")
-
-    pad_x = int((xs.max() - xs.min()) * 0.04)
-    pad_y = int((ys.max() - ys.min()) * 0.04)
-    x0 = max(0, xs.min() - pad_x)
-    y0 = max(0, ys.min() - pad_y)
-    x1 = min(w, xs.max() + pad_x)
-    y1 = min(h, ys.max() + pad_y)
-
-    cropped = rgba[y0:y1, x0:x1]
-    preview_bgr = cv2.cvtColor(cropped, cv2.COLOR_RGBA2BGRA)
-    cv2.imwrite(str(image_path.parent / "cutout_preview.png"), preview_bgr)
-    return cropped
+    exterior_bg = ff_mask[1:-1, 1:-1] > 0
+    alpha = np.where(exterior_bg, 0, 255).astype(np.uint8)
+    alpha = cv2.GaussianBlur(alpha, (5, 5), 0)
+    return np.dstack([rgb, alpha])
 
 
-def detect_eye_landmarks(rgb: np.ndarray, alpha: np.ndarray):
-    """
-    Detect both iris centers using horizontal sclera-iris-sclera contrast
-    inside the upper face skin region (works on any OpenCV version).
-    """
-    print("[2/4] Detecting facial & iris landmarks...")
+def detect_eye_landmarks(rgb: np.ndarray, alpha: np.ndarray, debug_dir: Path):
+    print("[2/4] Detecting both iris centers & head tilt angle...")
     h, w, _ = rgb.shape
     gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY).astype(np.float32)
-
-    # Smooth slightly to ignore single-pixel noise/catchlights during coarse search
     blur = cv2.GaussianBlur(gray, (5, 5), 0)
 
-    # Estimate iris radius relative to portrait width (~3.2% of cutout width)
-    est_r = max(4, int(round(w * 0.032)))
-    flank_dx = max(6, int(round(est_r * 1.65)))
+    est_r = max(5, int(round(w * 0.032)))
+    flank_dx = max(8, int(round(est_r * 1.75)))
 
-    # Search inside upper-central portrait region where eyes are located
-    y_min = max(est_r + 2, int(h * 0.14))
-    y_max = min(h - est_r - 2, int(h * 0.48))
-    x_min = max(flank_dx + 2, int(w * 0.22))
-    x_max = min(w - flank_dx - 2, int(w * 0.78))
+    # Tightened vertical band strictly below eyebrows (0.21h -> 0.36h)
+    y_min = max(est_r + 2, int(h * 0.21))
+    y_max = min(h - est_r - 2, int(h * 0.36))
+    x_min = max(flank_dx + 2, int(w * 0.28))
+    x_max = min(w - flank_dx - 2, int(w * 0.72))
 
-    # Build horizontal center-surround response:
-    # Brighter sclera on left & right minus dark iris in the center
     center_patch = blur[y_min:y_max, x_min:x_max]
     left_flank = blur[y_min:y_max, x_min - flank_dx : x_max - flank_dx]
     right_flank = blur[y_min:y_max, x_min + flank_dx : x_max + flank_dx]
 
-    # Require center to be genuinely dark and inside the cutout foreground
-    fg_mask = (alpha[y_min:y_max, x_min:x_max] > 180).astype(np.float32)
-    darkness_weight = np.clip((165.0 - center_patch) / 165.0, 0.0, 1.0) ** 1.6
+    fg_mask = (alpha[y_min:y_max, x_min:x_max] > 200).astype(np.float32)
+    darkness_weight = np.clip((145.0 - center_patch) / 145.0, 0.0, 1.0) ** 2.0
     flank_contrast = np.maximum(0.0, 0.5 * (left_flank + right_flank) - center_patch)
-
     score_map = flank_contrast * darkness_weight * fg_mask
 
     mid_col = (x_max - x_min) // 2
 
-    def find_eye_in_half(col_start: int, col_end: int, fallback_x_ratio: float, fallback_y_ratio: float):
+    def find_eye(col_start: int, col_end: int, fb_x: float, fb_y: float):
         sub = score_map[:, col_start:col_end]
         if sub.size == 0 or float(np.max(sub)) <= 0.0:
-            cx = w * fallback_x_ratio
-            cy = h * fallback_y_ratio
+            cx, cy = w * fb_x, h * fb_y
         else:
             py, px = np.unravel_index(int(np.argmax(sub)), sub.shape)
             coarse_x = x_min + col_start + px
             coarse_y = y_min + py
 
-            # Refine to exact darkness-weighted centroid around iris core
-            win_x = max(5, int(round(est_r * 1.35)))
-            win_y = max(4, int(round(est_r * 1.05)))
+            win_x = max(6, int(round(est_r * 1.3)))
+            win_y = max(5, int(round(est_r * 1.0)))
             ix0 = max(0, coarse_x - win_x)
             ix1 = min(w, coarse_x + win_x + 1)
             iy0 = max(0, coarse_y - win_y)
             iy1 = min(h, coarse_y + win_y + 1)
 
             patch = gray[iy0:iy1, ix0:ix1]
-            w_map = np.power(np.maximum(0.0, 255.0 - patch), 3.0)
+            w_map = np.power(np.maximum(0.0, 255.0 - patch), 3.4)
             total_w = float(np.sum(w_map))
             if total_w > 0:
                 yy, xx = np.mgrid[iy0:iy1, ix0:ix1]
@@ -154,34 +108,41 @@ def detect_eye_landmarks(rgb: np.ndarray, alpha: np.ndarray):
             else:
                 cx, cy = float(coarse_x), float(coarse_y)
 
-        eye_rx = max(12.0, w * 0.072)
-        eye_ry = max(6.0, eye_rx * 0.48)
-        iris_r = max(4.0, eye_rx * 0.45)
-        return {
-            "cx": cx,
-            "cy": cy,
-            "rx": eye_rx,
-            "ry": eye_ry,
-            "iris_r": iris_r,
-        }
+        return {"cx": cx, "cy": cy}
 
-    left_eye = find_eye_in_half(0, mid_col, 0.37, 0.31)
-    right_eye = find_eye_in_half(mid_col, x_max - x_min, 0.62, 0.25)
+    left_eye = find_eye(0, mid_col, 0.375, 0.305)
+    right_eye = find_eye(mid_col, x_max - x_min, 0.615, 0.245)
 
-    # Scale eye socket dimensions proportionally to detected inter-pupillary distance
     ipd = math.hypot(right_eye["cx"] - left_eye["cx"], right_eye["cy"] - left_eye["cy"])
-    if ipd > w * 0.12:
-        scaled_rx = ipd * 0.26
-        scaled_ry = scaled_rx * 0.48
-        scaled_iris = scaled_rx * 0.46
-        for e in (left_eye, right_eye):
-            e["rx"] = scaled_rx
-            e["ry"] = scaled_ry
-            e["iris_r"] = scaled_iris
+    if ipd < w * 0.16 or ipd > w * 0.36:
+        left_eye = {"cx": w * 0.375, "cy": h * 0.305}
+        right_eye = {"cx": w * 0.615, "cy": h * 0.245}
+        ipd = math.hypot(right_eye["cx"] - left_eye["cx"], right_eye["cy"] - left_eye["cy"])
+
+    socket_rx = ipd * 0.26
+    socket_ry = socket_rx * 0.52
+    for e in (left_eye, right_eye):
+        e["rx"] = socket_rx
+        e["ry"] = socket_ry
 
     tilt_angle = float(
         math.atan2(right_eye["cy"] - left_eye["cy"], right_eye["cx"] - left_eye["cx"])
     )
+
+    dbg = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+    deg = math.degrees(tilt_angle)
+    for e in (left_eye, right_eye):
+        cv2.ellipse(
+            dbg,
+            (int(round(e["cx"])), int(round(e["cy"]))),
+            (int(round(e["rx"])), int(round(e["ry"]))),
+            deg,
+            0,
+            360,
+            (0, 255, 80),
+            2,
+        )
+    cv2.imwrite(str(debug_dir / "eye_debug_preview.png"), dbg)
 
     return {
         "tilt_angle": tilt_angle,
@@ -195,25 +156,136 @@ def detect_eye_landmarks(rgb: np.ndarray, alpha: np.ndarray):
 def enhance_portrait_grade(rgb: np.ndarray) -> np.ndarray:
     lab = cv2.cvtColor(rgb, cv2.COLOR_RGB2LAB)
     l_ch, a_ch, b_ch = cv2.split(lab)
-    clahe = cv2.createCLAHE(clipLimit=2.1, tileGridSize=(8, 8))
+    clahe = cv2.createCLAHE(clipLimit=2.5, tileGridSize=(8, 8))
     l_ch = clahe.apply(l_ch)
     enhanced = cv2.cvtColor(cv2.merge([l_ch, a_ch, b_ch]), cv2.COLOR_LAB2RGB)
 
-    hsv = cv2.cvtColor(enhanced, cv2.COLOR_RGB2HSV).astype(np.float32)
-    hsv[:, :, 1] = np.clip(hsv[:, :, 1] * 1.15, 0, 255)
-    hsv[:, :, 2] = np.clip(np.power(hsv[:, :, 2] / 255.0, 0.92) * 255.0, 0, 255)
+    float_rgb = enhanced.astype(np.float32) / 255.0
+    float_rgb = np.power(np.clip(float_rgb, 0.0, 1.0), 0.74)
+
+    hsv = cv2.cvtColor((float_rgb * 255.0).astype(np.uint8), cv2.COLOR_RGB2HSV).astype(np.float32)
+    hsv[:, :, 1] = np.clip(hsv[:, :, 1] * 1.18, 0, 255)
+    hsv[:, :, 2] = np.clip(hsv[:, :, 2] * 1.10 + 12.0, 0, 255)
     return cv2.cvtColor(hsv.astype(np.uint8), cv2.COLOR_HSV2RGB)
 
 
+def synthesize_real_eye_state(
+    rgb_graded: np.ndarray,
+    eye: dict,
+    tilt: float,
+    gaze: float,
+    blink: float,
+) -> np.ndarray:
+    h, w, _ = rgb_graded.shape
+    cx, cy = eye["cx"], eye["cy"]
+    rx, ry = eye["rx"], eye["ry"]
+    cos_t = math.cos(tilt)
+    sin_t = math.sin(tilt)
+
+    pad = int(math.ceil(rx * 1.6))
+    x0 = max(0, int(math.floor(cx - pad)))
+    x1 = min(w, int(math.ceil(cx + pad)))
+    y0 = max(0, int(math.floor(cy - pad)))
+    y1 = min(h, int(math.ceil(cy + pad)))
+
+    yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
+    dx = xx - cx
+    dy = yy - cy
+
+    u = (dx * cos_t + dy * sin_t) / rx
+    v = (-dx * sin_t + dy * cos_t) / ry
+
+    r2 = u * u + v * v
+    socket_mask = np.clip((1.12 - r2) / 0.25, 0.0, 1.0)
+
+    max_shift_px = rx * 0.34
+    core_weight = np.clip((1.0 - r2) / 0.35, 0.0, 1.0)
+    shift_u_px = -gaze * max_shift_px * core_weight
+
+    src_x = xx + shift_u_px * cos_t
+    src_y = yy + shift_u_px * sin_t
+
+    gaze_patch = cv2.remap(
+        rgb_graded,
+        src_x,
+        src_y,
+        interpolation=cv2.INTER_LINEAR,
+        borderMode=cv2.BORDER_REPLICATE,
+    ).astype(np.float32)
+
+    orig_patch = rgb_graded[y0:y1, x0:x1].astype(np.float32)
+    blended = orig_patch * (1.0 - socket_mask[..., None]) + gaze_patch * socket_mask[..., None]
+
+    if blink > 0.01:
+        lid_v = -1.05 + blink * 1.98
+        covered = (v < lid_v) & (r2 <= 1.15)
+
+        if np.any(covered):
+            target_v = -1.25 + (v - lid_v) * 0.35
+            dv_px = (target_v - v) * ry
+            lid_src_x = xx - dv_px * sin_t
+            lid_src_y = yy + dv_px * cos_t
+
+            lid_patch = cv2.remap(
+                rgb_graded,
+                lid_src_x,
+                lid_src_y,
+                interpolation=cv2.INTER_LINEAR,
+                borderMode=cv2.BORDER_REPLICATE,
+            ).astype(np.float32)
+
+            edge_dist = np.abs(v - lid_v)
+            lash_shade = 1.0 - 0.38 * np.exp(-(edge_dist * edge_dist) / 0.035)
+            lid_patch *= lash_shade[..., None]
+
+            lid_alpha = np.clip((lid_v - v) / 0.18, 0.0, 1.0) * socket_mask
+            blended = blended * (1.0 - lid_alpha[..., None]) + lid_patch * lid_alpha[..., None]
+
+    out = rgb_graded.copy()
+    out[y0:y1, x0:x1] = np.clip(blended, 0, 255).astype(np.uint8)
+    return out
+
+
+def quantize_grid_cells(grid_rgb: np.ndarray, grid_alpha: np.ndarray):
+    rows, cols, _ = grid_rgb.shape
+    ramp_len = len(GLYPH_RAMP)
+    cells = []
+
+    for gy in range(rows):
+        for gx in range(cols):
+            a_val = grid_alpha[gy, gx] / 255.0
+            if a_val < 0.20:
+                continue
+
+            edge_boost = min(1.0, a_val * 1.25)
+            r, g, b = grid_rgb[gy, gx].astype(np.float32) * edge_boost
+            lum = float(np.clip((0.299 * r + 0.587 * g + 0.114 * b) / 255.0, 0.0, 1.0))
+
+            mapped_lum = 0.20 + lum * 0.80
+            ch_idx = min(ramp_len - 1, int(round(mapped_lum * (ramp_len - 1))))
+            hex_color = quantize_hex(np.array([r, g, b]))
+
+            cells.append(
+                {
+                    "x": gx,
+                    "y": gy,
+                    "ch": ch_idx,
+                    "c": hex_color,
+                    "b": round(lum, 2),
+                }
+            )
+    return cells
+
+
 def build_portrait_json(rgba: np.ndarray, landmarks: dict, out_path: Path):
-    print("[3/4] Quantizing cutout into character & living-eye matrices...")
+    print("[3/4] Building high-contrast character matrix & real-pixel eye frames...")
     h, w, _ = rgba.shape
     rows = max(24, int(round((h / w) * GRID_COLS / CELL_ASPECT)))
 
     rgb_graded = enhance_portrait_grade(rgba[:, :, :3])
     alpha_full = rgba[:, :, 3]
 
-    grid_rgb = cv2.resize(rgb_graded, (GRID_COLS, rows), interpolation=cv2.INTER_AREA)
+    grid_rgb_base = cv2.resize(rgb_graded, (GRID_COLS, rows), interpolation=cv2.INTER_AREA)
     grid_alpha = cv2.resize(alpha_full, (GRID_COLS, rows), interpolation=cv2.INTER_AREA)
 
     scale_x = GRID_COLS / w
@@ -222,94 +294,70 @@ def build_portrait_json(rgba: np.ndarray, landmarks: dict, out_path: Path):
     cos_t = math.cos(tilt)
     sin_t = math.sin(tilt)
 
-    eye_params = {}
-    for eye in landmarks["eyes"]:
-        eye_params[eye["id"]] = {
-            "cx": float(eye["cx"] * scale_x),
-            "cy": float(eye["cy"] * scale_y),
-            "rx": max(2.2, float(eye["rx"] * scale_x)),
-            "ry": max(1.3, float(eye["ry"] * scale_y)),
-            "iris_r": max(1.3, float(eye["iris_r"] * scale_x)),
-        }
+    eye_grid_coords = {1: [], 2: []}
+    eye_lookup = {}
 
-    cells = []
+    for eye in landmarks["eyes"]:
+        eid = eye["id"]
+        ecx = eye["cx"] * scale_x
+        ecy = eye["cy"] * scale_y
+        erx = max(2.2, eye["rx"] * scale_x * 1.15)
+        ery = max(1.4, eye["ry"] * scale_y * 1.22)
+
+        for gy in range(rows):
+            for gx in range(GRID_COLS):
+                dx = gx - ecx
+                dy = gy - ecy
+                u = (dx * cos_t + dy * sin_t) / erx
+                v = (-dx * sin_t + dy * cos_t) / ery
+                if u * u + v * v <= 1.05:
+                    eye_grid_coords[eid].append((gx, gy))
+                    eye_lookup[(gx, gy)] = eid
+
+    base_cells = quantize_grid_cells(grid_rgb_base, grid_alpha)
+    for c in base_cells:
+        eid = eye_lookup.get((c["x"], c["y"]), 0)
+        if eid != 0:
+            c["eye"] = eid
+
+    gaze_values = [round(-1.0 + i * (2.0 / 12), 3) for i in range(13)]
+    blink_values = [0.16, 0.34, 0.52, 0.70, 0.85, 0.95, 1.0]
     ramp_len = len(GLYPH_RAMP)
 
-    for gy in range(rows):
-        for gx in range(GRID_COLS):
-            a_val = grid_alpha[gy, gx] / 255.0
-            if a_val < 0.22:
-                continue
+    def extract_eye_patch_cells(mod_rgb: np.ndarray):
+        mod_grid = cv2.resize(mod_rgb, (GRID_COLS, rows), interpolation=cv2.INTER_AREA)
+        out_eyes = {}
+        for eid in (1, 2):
+            patch = []
+            for gx, gy in eye_grid_coords[eid]:
+                r, g, b = mod_grid[gy, gx].astype(np.float32)
+                lum = float(np.clip((0.299 * r + 0.587 * g + 0.114 * b) / 255.0, 0.0, 1.0))
+                mapped_lum = 0.20 + lum * 0.80
+                ch_idx = min(ramp_len - 1, int(round(mapped_lum * (ramp_len - 1))))
+                patch.append(
+                    {
+                        "x": gx,
+                        "y": gy,
+                        "ch": ch_idx,
+                        "c": quantize_hex(np.array([r, g, b])),
+                    }
+                )
+            out_eyes[str(eid)] = patch
+        return out_eyes
 
-            r, g, b = grid_rgb[gy, gx].astype(np.float32) * a_val
-            lum = float(np.clip((0.299 * r + 0.587 * g + 0.114 * b) / 255.0, 0.0, 1.0))
+    gaze_frames = []
+    for g_val in gaze_values:
+        frame_rgb = rgb_graded
+        for eye in landmarks["eyes"]:
+            frame_rgb = synthesize_real_eye_state(frame_rgb, eye, tilt, g_val, 0.0)
+        gaze_frames.append({"gaze": g_val, "eyes": extract_eye_patch_cells(frame_rgb)})
 
-            ch_idx = min(ramp_len - 1, int(round(lum * (ramp_len - 1))))
-            hex_color = quantize_hex(np.array([r, g, b]))
-
-            eye_id = 0
-            u_val = 0.0
-            v_val = 0.0
-
-            for eid, p in eye_params.items():
-                dx = gx - p["cx"]
-                dy = gy - p["cy"]
-                u = (dx * cos_t + dy * sin_t) / p["rx"]
-                v = (-dx * sin_t + dy * cos_t) / p["ry"]
-                if u * u + v * v <= 1.04:
-                    eye_id = eid
-                    u_val = round(u, 3)
-                    v_val = round(v, 3)
-                    break
-
-            cell_obj = {
-                "x": gx,
-                "y": gy,
-                "ch": ch_idx,
-                "c": hex_color,
-                "b": round(lum, 2),
-            }
-            if eye_id != 0:
-                cell_obj["eye"] = eye_id
-                cell_obj["u"] = u_val
-                cell_obj["v"] = v_val
-
-            cells.append(cell_obj)
-
-    irises_out = []
-    for eye in landmarks["eyes"]:
-        p = eye_params[eye["id"]]
-        icx, icy, ir = p["cx"], p["cy"], p["iris_r"]
-
-        iris_cells = []
-        min_gx = max(0, int(math.floor(icx - ir - 1)))
-        max_gx = min(GRID_COLS - 1, int(math.ceil(icx + ir + 1)))
-        min_gy = max(0, int(math.floor(icy - ir - 1)))
-        max_gy = min(rows - 1, int(math.ceil(icy + ir + 1)))
-
-        for gy in range(min_gy, max_gy + 1):
-            for gx in range(min_gx, max_gx + 1):
-                dist = math.hypot(gx - icx, (gy - icy) * CELL_ASPECT)
-                if dist <= ir:
-                    catch_dist = math.hypot(gx - (icx - ir * 0.28), gy - (icy - ir * 0.25))
-                    if catch_dist <= max(0.65, ir * 0.34):
-                        iris_cells.append({"x": gx, "y": gy, "ch": ramp_len - 2, "c": "#f7efec"})
-                    elif dist <= ir * 0.55:
-                        iris_cells.append({"x": gx, "y": gy, "ch": 8, "c": "#201412"})
-                    else:
-                        iris_cells.append({"x": gx, "y": gy, "ch": 14, "c": "#3a231c"})
-
-        irises_out.append(
-            {
-                "id": eye["id"],
-                "socketCenterX": round(p["cx"], 2),
-                "socketCenterY": round(p["cy"], 2),
-                "socketRx": round(p["rx"], 2),
-                "socketRy": round(p["ry"], 2),
-                "maxTravel": round(max(0.8, p["rx"] * 0.42), 2),
-                "cells": iris_cells,
-            }
-        )
+    blink_frames = []
+    for b_val in blink_values:
+        frame_rgb = rgb_graded
+        for eye in landmarks["eyes"]:
+            frame_rgb = synthesize_real_eye_state(frame_rgb, eye, tilt, 0.0, b_val)
+        blink_frames.append({"blink": b_val, "eyes": extract_eye_patch_cells(frame_rgb)})
 
     payload = {
         "cols": GRID_COLS,
@@ -318,21 +366,22 @@ def build_portrait_json(rgba: np.ndarray, landmarks: dict, out_path: Path):
         "glyphs": list(GLYPH_RAMP),
         "eyeMeta": {
             "tiltAngle": round(tilt, 4),
-            "irises": irises_out,
+            "gazeFrames": gaze_frames,
+            "blinkFrames": blink_frames,
         },
-        "cells": cells,
+        "cells": base_cells,
     }
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(payload, f, separators=(",", ":"))
 
-    print(f"[4/4] Done! Exported {len(cells)} cutout characters to {out_path}")
+    print(f"[4/4] Done! Exported {len(base_cells)} bright cutout characters to {out_path}")
 
 
 def main():
     if len(sys.argv) < 2:
-        print("Usage: python generate_portrait.py <path_to_photo.jpg>")
+        print("Usage: python generate_portrait.py <path_to_cutout.png>")
         sys.exit(1)
 
     photo_path = Path(sys.argv[1]).expanduser().resolve()
@@ -341,8 +390,8 @@ def main():
         sys.exit(1)
 
     out_path = Path(__file__).resolve().parent.parent / "data" / "portrait_data.json"
-    cutout_rgba = extract_clean_cutout(photo_path)
-    landmarks = detect_eye_landmarks(cutout_rgba[:, :, :3], cutout_rgba[:, :, 3])
+    cutout_rgba = load_precutout_image(photo_path)
+    landmarks = detect_eye_landmarks(cutout_rgba[:, :, :3], cutout_rgba[:, :, 3], photo_path.parent)
     build_portrait_json(cutout_rgba, landmarks, out_path)
 
 
