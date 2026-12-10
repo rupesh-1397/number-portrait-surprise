@@ -6,96 +6,116 @@
 <meta name="theme-color" content="#24170f">
 <title>Something beautiful</title>
 <style>
-:root{color-scheme:dark;--bg:#24170f;--cream:#ead8c4;--muted:#b99b82}
+:root{color-scheme:dark;--cream:#ead8c4;--muted:#b99b82}
 *{box-sizing:border-box}
 html,body{margin:0;min-height:100%;background:#24170f;color:var(--cream)}
-body{min-height:100svh;overflow:hidden;font-family:Georgia,'Times New Roman',serif;background:radial-gradient(ellipse at 50% 44%,#39271d 0%,#2b1c14 48%,#1b120e 100%)}
-main{min-height:100svh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:22px 12px;gap:14px}
-#intro{position:absolute;inset:0;z-index:2;display:grid;place-items:center;text-align:center;padding:24px;background:radial-gradient(ellipse at center,#39271d 0%,#24170f 72%);transition:opacity 1.15s ease}
+body{min-height:100svh;overflow:hidden;font-family:Georgia,"Times New Roman",serif;background:radial-gradient(ellipse at 50% 42%,#493020 0%,#2b1c14 54%,#170f0b 100%)}
+main{min-height:100svh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:20px 12px;gap:12px}
+#intro{position:fixed;inset:0;z-index:2;display:grid;place-items:center;text-align:center;padding:24px;background:radial-gradient(ellipse at center,#493020 0%,#24170f 76%);transition:opacity 1.2s ease}
 #intro.hide{opacity:0;pointer-events:none}
-h1{font-size:clamp(26px,6vw,43px);font-weight:400;line-height:1.28;max-width:650px;margin:0;color:#ead8c4}
-#stage{width:min(94vw,650px);display:flex;flex-direction:column;align-items:center;opacity:0;transition:opacity .7s ease}
+h1{font-size:clamp(26px,6vw,43px);font-weight:400;line-height:1.3;max-width:650px;margin:0;color:#ead8c4}
+#stage{width:min(94vw,620px);display:flex;flex-direction:column;align-items:center;opacity:0;transition:opacity .9s ease}
 #stage.show{opacity:1}
-canvas{display:block;width:100%;height:auto;filter:drop-shadow(0 16px 28px #09060488)}
-#status{min-height:22px;text-align:center;color:#b99b82;font:11px/1.5 Arial,sans-serif;letter-spacing:.16em}
-#ending{opacity:0;transform:translateY(10px);transition:opacity 1.4s ease,transform 1.4s ease;text-align:center;font-size:clamp(19px,4.6vw,28px);line-height:1.45;color:#ead8c4;max-width:540px;padding:0 14px}
+canvas{display:block;width:100%;height:auto;filter:drop-shadow(0 15px 26px #09060488)}
+#ending{opacity:0;transform:translateY(12px);transition:opacity 1.5s ease,transform 1.5s ease;text-align:center;font-size:clamp(19px,4.6vw,28px);line-height:1.45;color:#ead8c4;max-width:540px;padding:0 14px}
 #ending.show{opacity:1;transform:none}
 #replay{border:1px solid #795b45;background:transparent;color:#cdb49d;border-radius:30px;padding:10px 18px;font:11px Arial,sans-serif;letter-spacing:.13em;cursor:pointer;opacity:0;pointer-events:none;transition:opacity .8s}
 #replay.show{opacity:1;pointer-events:auto}
-@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+@media(prefers-reduced-motion:reduce){#intro,#stage,#ending,#replay{transition:none}}
 </style>
 </head>
 <body>
 <div id="intro"><h1>Something beautiful<br>is about to appear...</h1></div>
 <main>
-  <section id="stage"><canvas id="portrait" width="420" height="520" aria-label="A portrait formed entirely from numbers and symbols"></canvas><div id="status"></div></section>
-  <div id="ending">A little surprise for someone who deserves a smile.</div>
-  <button id="replay" type="button">WATCH AGAIN</button>
+ <section id="stage"><canvas id="portrait" width="540" height="486" aria-label="A portrait formed from numbers, letters and symbols"></canvas></section>
+ <div id="ending">A little surprise for someone who deserves a smile.</div>
+ <button id="replay" type="button">WATCH AGAIN</button>
 </main>
 <script>
 (async()=>{
- const canvas=document.getElementById('portrait'),ctx=canvas.getContext('2d');
- const intro=document.getElementById('intro'),stage=document.getElementById('stage'),status=document.getElementById('status'),ending=document.getElementById('ending'),replay=document.getElementById('replay');
- const W=420,H=520,COLS=56,ROWS=50,CELL=W/COLS,PHOTO_H=311,TOP=(H-PHOTO_H)/2;
- const glyphs='10 10 10 10 10 01 2 3 4 5 6 7 8 9 . : ; + = * # @ % &';
- let imageData,particles=[],raf=0,started=0,finished=false;
- function seeded(n){const v=Math.sin(n*127.1+311.7)*43758.5453;return v-Math.floor(v)}
- function makeParticles(){
-   const off=document.createElement('canvas');off.width=COLS;off.height=ROWS;
-   const oc=off.getContext('2d',{willReadFrequently:true});
-   oc.drawImage(imageData,0,imageData.height*.17,imageData.width,imageData.height*.83,0,0,COLS,ROWS);
-   const px=oc.getImageData(0,0,COLS,ROWS).data;
+ const canvas=document.getElementById("portrait"),ctx=canvas.getContext("2d");
+ const intro=document.getElementById("intro"),stage=document.getElementById("stage"),ending=document.getElementById("ending"),replay=document.getElementById("replay");
+ const W=540,H=486,COLS=108,ROWS=92;
+ const glyphs="10 10 10 10 10 01 2 3 4 5 6 7 8 9 . : ; + = * # @ % & / \\ |";
+ let particles=[],raf=0,startAt=0,done=false;
+ const ease=t=>{t=Math.max(0,Math.min(1,t));return t*t*(3-2*t)};
+ function random(n){const v=Math.sin(n*127.1+311.7)*43758.5453;return v-Math.floor(v)}
+ function makePortrait(img){
+   const work=document.createElement("canvas");work.width=COLS;work.height=ROWS;
+   const wctx=work.getContext("2d",{willReadFrequently:true});
+   // A subject-only polygon: follows her hair silhouette, hand, shoulders and kurta.
+   // The source room/wall is deliberately clipped away.
+   wctx.save();wctx.beginPath();
+   const P=[[.205,0],[.70,0],[.755,.045],[.80,.12],[.845,.22],[.89,.31],[.945,.39],[1,.45],[1,1],[0,1],[0,.615],[.055,.585],[0,.535],[.055,.485],[.015,.455],[.075,.405],[.12,.335],[.155,.255],[.18,.16]];
+   P.forEach((p,i)=>i?wctx.lineTo(p[0]*COLS,p[1]*ROWS):wctx.moveTo(p[0]*COLS,p[1]*ROWS));
+   wctx.closePath();wctx.clip();
+   wctx.drawImage(img,0,0,COLS,ROWS);wctx.restore();
+   const data=wctx.getImageData(0,0,COLS,ROWS).data;
    particles=[];
    for(let y=0;y<ROWS;y++)for(let x=0;x<COLS;x++){
-     const i=(y*COLS+x)*4,r=px[i],g=px[i+1],b=px[i+2],lum=.2126*r+.7152*g+.0722*b;
-     const pick=Math.floor(seeded(i+7)*glyphs.length);
-     let ch=(seeded(i+19)<.27)?'10':glyphs[pick];
-     if(lum<42&&seeded(i+31)<.22)ch=['#','%','@','8'][Math.floor(seeded(i+47)*4)];
-     const warmR=Math.min(255,Math.round(r*.94+12)),warmG=Math.min(255,Math.round(g*.91+8)),warmB=Math.min(255,Math.round(b*.84+5));
-     const tx=(x+.5)*CELL,ty=TOP+(y+.5)*(PHOTO_H/ROWS);
-     const eyeScale=2.15,eyeCx=W*.50,eyeCy=TOP+PHOTO_H*.31;
-     const ex=(tx-eyeCx)*eyeScale+W/2,ey=(ty-eyeCy)*eyeScale+H*.49;
-     particles.push({sx:seeded(i+101)*W,sy:seeded(i+202)*H,tx,ty,ex,ey,ch,color:'rgb('+warmR+','+warmG+','+warmB+')',size:Math.max(5.1,CELL*.88)});
+     const i=(y*COLS+x)*4,a=data[i+3];if(a<60)continue;
+     const r=data[i],g=data[i+1],b=data[i+2];
+     // Warm brown grading, while retaining the red kurta and bright eye highlights.
+     let R=Math.min(255,Math.round(r*.91+14)),G=Math.min(255,Math.round(g*.78+14)),B=Math.min(255,Math.round(b*.62+12));
+     const lum=.2126*r+.7152*g+.0722*b;
+     let ch;
+     if(random(i+19)<.23)ch="10";
+     else {const set=lum<48?"@#%8&":lum<100?"%#*+=10":lum<170?"10+/:;7":" .,:;!|";ch=set[Math.floor(random(i+7)*set.length)]}
+     const tx=(x+.5)*W/COLS,ty=(y+.5)*H/ROWS;
+     // Eye center of the supplied portrait; the close-up is a camera move, not a second photo.
+     const eyeX=W*.50,eyeY=H*.295;
+     const ex=W*.5+(tx-eyeX)*2.35,ey=H*.5+(ty-eyeY)*2.35;
+     particles.push({sx:random(i+101)*W,sy:random(i+202)*H,tx,ty,ex,ey,ch,
+       color:"rgb("+R+","+G+","+B+")",size:6.4,alpha:a/255});
    }
  }
- function ease(t){return 1-Math.pow(1-t,3)}
- function draw(t,view){
-   ctx.fillStyle='#24170f';ctx.fillRect(0,0,W,H);
+ function draw(mode,t){
+   ctx.clearRect(0,0,W,H);
+   ctx.fillStyle="#24170f";ctx.fillRect(0,0,W,H);
+   const e=ease(t);
    for(let i=0;i<particles.length;i++){
-     const p=particles[i];let x,y;
-     if(view==='scatter'){x=p.sx;y=p.sy}
-     else if(view==='eyes'){x=p.sx+(p.ex-p.sx)*ease(t);y=p.sy+(p.ey-p.sy)*ease(t)}
-     else if(view==='zoom'){x=p.ex+(p.tx-p.ex)*ease(t);y=p.ey+(p.ty-p.ey)*ease(t)}
+     const p=particles[i];let x,y,alpha=1;
+     if(mode==="scatter"){x=p.sx;y=p.sy;alpha=.34+.38*random(i+9)}
+     else if(mode==="gather"){x=p.sx+(p.ex-p.sx)*e;y=p.sy+(p.ey-p.sy)*e;alpha=.5+.5*e}
+     else if(mode==="eyes"){x=p.ex;y=p.ey}
+     else if(mode==="zoom"){x=p.ex+(p.tx-p.ex)*e;y=p.ey+(p.ty-p.ey)*e}
      else{x=p.tx;y=p.ty}
-     ctx.font=p.size+'px ui-monospace,Consolas,monospace';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle=p.color;ctx.fillText(p.ch,x,y);
+     if(x<-15||x>W+15||y<-15||y>H+15)continue;
+     ctx.globalAlpha=alpha*p.alpha;
+     ctx.fillStyle=p.color;ctx.font="6.4px ui-monospace,Consolas,monospace";
+     ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText(p.ch,x,y);
    }
+   ctx.globalAlpha=1;
  }
  function animate(now){
-   const s=(now-started)/1000;
-   if(s<1.8){status.textContent='';draw(0,'scatter')}
-   else if(s<5.2){status.textContent='';draw((s-1.8)/3.4,'eyes')}
-   else if(s<7.5){status.textContent='';draw(1,'eyes')}
-   else if(s<12.8){status.textContent='';draw((s-7.5)/5.3,'zoom')}
-   else{draw(1,'full');status.textContent='';if(!finished){finished=true;ending.classList.add('show');replay.classList.add('show')}return}
+   const s=(now-startAt)/1000;
+   if(s<1.55)draw("scatter",0);
+   else if(s<5.1)draw("gather",(s-1.55)/3.55);
+   else if(s<7.55)draw("eyes",1);
+   else if(s<13.35)draw("zoom",(s-7.55)/5.8);
+   else{
+     draw("full",1);
+     if(!done){done=true;ending.classList.add("show");replay.classList.add("show")}
+     return;
+   }
    raf=requestAnimationFrame(animate);
  }
  function start(){
-   cancelAnimationFrame(raf);finished=false;ending.classList.remove('show');replay.classList.remove('show');stage.classList.add('show');
-   started=performance.now();raf=requestAnimationFrame(animate);
+   cancelAnimationFrame(raf);done=false;ending.classList.remove("show");replay.classList.remove("show");
+   startAt=performance.now();raf=requestAnimationFrame(animate);
  }
  try{
-   const response=await fetch('./portrait-data.txt',{cache:'no-store'});
-   if(!response.ok)throw new Error('portrait data missing');
+   const response=await fetch("./portrait-data.txt",{cache:"no-store"});
+   if(!response.ok)throw new Error("portrait image is missing");
    const encoded=(await response.text()).trim();
-   const img=new Image();
-   img.src='data:image/jpeg;base64,'+encoded;
-   await img.decode();
-   imageData=img;makeParticles();
-   setTimeout(()=>{intro.classList.add('hide');stage.classList.add('show');setTimeout(start,850)},1900);
- }catch(e){
-   intro.innerHTML='<h1>The portrait is getting ready.<br>Please refresh in a moment.</h1>';
+   const img=new Image();img.src="data:image/jpeg;base64,"+encoded;await img.decode();
+   makePortrait(img);
+   setTimeout(()=>{intro.classList.add("hide");stage.classList.add("show");setTimeout(start,850)},1500);
+ }catch(err){
+   intro.innerHTML="<h1>The portrait could not load.<br>Please refresh in a moment.</h1>";
+   console.error(err);
  }
- replay.addEventListener('click',start);
+ replay.addEventListener("click",start);
 })();
 </script>
 </body>
