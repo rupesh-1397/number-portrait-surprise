@@ -21,9 +21,10 @@ let offsetY = 0;
 let cellW = 8;
 let cellH = 8;
 
+let bgMatrixCells = [];
+let bgFade = 0;
 let timelineTimers = [];
 let lastTimestamp = 0;
-let rafId = null;
 
 function clearTimers() {
   for (const id of timelineTimers) clearTimeout(id);
@@ -33,6 +34,51 @@ function clearTimers() {
 function schedule(fn, ms) {
   const id = setTimeout(fn, ms);
   timelineTimers.push(id);
+}
+
+/**
+ * Generates an elegant, full-screen dark-matrix backdrop (matching the subtle
+ * dim character grid around the portrait in the reference screenshot) with a
+ * soft radial spotlight behind the subject.
+ */
+function buildAmbientMatrix() {
+  bgMatrixCells = [];
+  if (!portraitData || !atlas) return;
+
+  const glyphCount = portraitData.glyphs.length;
+  const cols = Math.ceil(viewW / cellW) + 1;
+  const rows = Math.ceil(viewH / cellH) + 1;
+
+  // Center the grid alignment seamlessly with the portrait grid
+  const startX = offsetX - Math.ceil(offsetX / cellW) * cellW;
+  const startY = offsetY - Math.ceil(offsetY / cellH) * cellH;
+
+  const centerX = viewW * 0.5;
+  const centerY = viewH * 0.48;
+  const maxRadius = Math.hypot(viewW * 0.55, viewH * 0.55);
+
+  const sparseGlyphs = [0, 1, 2, 3, 4, 8, 9, 10, 11];
+
+  for (let r = 0; r < rows; r++) {
+    const py = startY + r * cellH;
+    for (let c = 0; c < cols; c++) {
+      const px = startX + c * cellW;
+      const dist = Math.hypot(px - centerX, py - centerY);
+      const norm = Math.min(1, dist / maxRadius);
+
+      // Soft radial spotlight: slightly brighter behind her, deeper near edges
+      const paletteIdx = norm < 0.48 ? 2 : norm < 0.78 ? 1 : 0;
+      const chIdx =
+        sparseGlyphs[(r * 31 + c * 17) % sparseGlyphs.length] % glyphCount;
+
+      bgMatrixCells.push({
+        x: px,
+        y: py,
+        ch: chIdx,
+        color: atlas.bgPalette[paletteIdx],
+      });
+    }
+  }
 }
 
 function computeLayout() {
@@ -49,14 +95,13 @@ function computeLayout() {
 
   const cols = portraitData.cols;
   const rows = portraitData.rows;
-  const aspectRatio = portraitData.cellAspect || 1.0;
+  const aspectRatio = portraitData.cellAspect || 1.06;
 
-  // Fit portrait cleanly with comfortable breathing room on mobile & desktop
-  const maxW = viewW * 0.90;
-  const maxH = viewH * 0.88;
+  const maxW = viewW * 0.92;
+  const maxH = viewH * 0.90;
 
   const rawCellW = Math.min(maxW / cols, maxH / (rows * aspectRatio));
-  cellW = Math.max(3, rawCellW);
+  cellW = Math.max(4, rawCellW);
   cellH = cellW * aspectRatio;
 
   const totalW = cols * cellW;
@@ -66,7 +111,8 @@ function computeLayout() {
   offsetY = (viewH - totalH) * 0.5;
 
   atlas = new GlyphAtlas(portraitData.glyphs, cellW, cellH, dpr);
-  atlas.build(portraitData.cells, portraitData.eyeMeta?.irises || []);
+  atlas.build(portraitData.cells, portraitData.eyeMeta || {});
+  buildAmbientMatrix();
 
   if (engine) {
     engine.updateLayout(offsetX, offsetY, cellW, cellH, viewW, viewH);
@@ -76,62 +122,85 @@ function computeLayout() {
 function startExperience() {
   clearTimers();
   replayBtn.classList.remove('visible');
+  bgFade = 0;
 
-  // Reset intro text cleanly
   introText.classList.remove('visible', 'dissolve');
-  void introText.offsetWidth; // Force reflow
+  void introText.offsetWidth;
 
   engine.resetToScatter(viewW, viewH);
   engine.phase = 'IDLE';
   eyeAnimator.reset();
 
-  // Step 1: Fade in "A surprise for you"
+  // 1. Fade in "A surprise for you"
   schedule(() => {
     introText.classList.add('visible');
   }, 150);
 
-  // Step 2: Dissolve opening text & ignite scattered numbers, letters, symbols
+  // 2. Dissolve text & illuminate ambient matrix + scattered characters
   schedule(() => {
     introText.classList.add('dissolve');
     engine.resetToScatter(viewW, viewH);
   }, 2150);
 
-  // Step 3: Pull scattered characters smoothly into the portrait
+  // 3. Smoothly pull scattered characters into her portrait
   schedule(() => {
     engine.beginAssembly();
-  }, 3650);
+  }, 3600);
 
-  // Step 4: Activate living eye blinking & gaze as face finishes forming
+  // 4. Activate real-pixel eye blinking & sideways gaze
   schedule(() => {
     eyeAnimator.activate();
-  }, 5650);
+  }, 5500);
 
-  // Step 5: Reveal subtle replay button once settled
+  // 5. Reveal subtle Replay button
   schedule(() => {
     replayBtn.classList.add('visible');
-  }, 7100);
+  }, 7000);
 }
 
 function renderFrame(timestamp) {
   if (!lastTimestamp) lastTimestamp = timestamp;
-  // Clamp dt to 33ms max so background tab switches never cause physics jumps
   const dt = Math.min(0.033, Math.max(0.001, (timestamp - lastTimestamp) / 1000));
   lastTimestamp = timestamp;
 
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.fillStyle = '#000000';
+  ctx.fillStyle = '#070709';
   ctx.fillRect(0, 0, viewW, viewH);
 
+  // Soft radial studio glow behind the portrait
+  if (bgFade > 0.01) {
+    const grad = ctx.createRadialGradient(
+      viewW * 0.5,
+      viewH * 0.48,
+      Math.min(viewW, viewH) * 0.05,
+      viewW * 0.5,
+      viewH * 0.5,
+      Math.max(viewW, viewH) * 0.65
+    );
+    grad.addColorStop(0, `rgba(38, 28, 26, ${0.42 * bgFade})`);
+    grad.addColorStop(0.55, `rgba(14, 13, 16, ${0.25 * bgFade})`);
+    grad.addColorStop(1, 'rgba(5, 5, 7, 0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, viewW, viewH);
+  }
+
   if (engine && atlas && engine.phase !== 'IDLE') {
+    bgFade = Math.min(1, bgFade + dt * 0.9);
+
+    // Draw elegant full-screen dark character matrix backdrop
+    for (let i = 0; i < bgMatrixCells.length; i++) {
+      const bc = bgMatrixCells[i];
+      atlas.draw(ctx, bc.ch, bc.color, bc.x, bc.y, bgFade);
+    }
+
     const settleRatio = engine.update(dt);
     eyeAnimator.update(dt);
 
     const scramblePalette = atlas.scrambleColors;
 
-    // Draw all non-eye body, hair, and face glyphs
+    // Draw full portrait cutout characters
     for (let i = 0; i < engine.count; i++) {
-      // Once portrait nears assembly, eye socket cells are handled by EyeAnimator
-      if (engine.eyeRegion[i] !== 0 && engine.progress[i] > 0.85) {
+      if (engine.eyeRegion[i] !== 0 && engine.progress[i] > 0.88) {
         continue;
       }
 
@@ -146,13 +215,12 @@ function renderFrame(timestamp) {
       atlas.draw(ctx, engine.currentGlyph[i], color, engine.x[i], engine.y[i], a);
     }
 
-    // Draw living eyes with smooth sub-pixel gaze & eyelid blink
-    const eyeBlend = Math.max(0, (settleRatio - 0.55) / 0.45);
+    // Draw real-pixel living eyes once face settles
+    const eyeBlend = Math.max(0, (settleRatio - 0.60) / 0.40);
     if (eyeBlend > 0) {
       eyeAnimator.renderLivingEyes(
         ctx,
         atlas,
-        engine,
         offsetX,
         offsetY,
         cellW,
@@ -162,15 +230,13 @@ function renderFrame(timestamp) {
     }
   }
 
-  rafId = requestAnimationFrame(renderFrame);
+  requestAnimationFrame(renderFrame);
 }
 
 async function init() {
   try {
     const response = await fetch('data/portrait_data.json');
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`);
-    }
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
     portraitData = await response.json();
 
     engine = new ParticleEngine(portraitData.cells, portraitData.glyphs.length);
@@ -181,17 +247,13 @@ async function init() {
     let resizeTimeout;
     window.addEventListener('resize', () => {
       clearTimeout(resizeTimeout);
-      resizeTimeout = setTimeout(() => {
-        computeLayout();
-      }, 120);
+      resizeTimeout = setTimeout(computeLayout, 120);
     });
 
-    replayBtn.addEventListener('click', () => {
-      startExperience();
-    });
+    replayBtn.addEventListener('click', startExperience);
 
     lastTimestamp = 0;
-    rafId = requestAnimationFrame(renderFrame);
+    requestAnimationFrame(renderFrame);
     startExperience();
   } catch (err) {
     console.error('Portrait data failed to load:', err);
